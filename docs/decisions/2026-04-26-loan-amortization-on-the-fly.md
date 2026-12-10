@@ -1,7 +1,14 @@
 # ADR: Compute loan amortization schedules on the fly
 
 > Date: 2026-04-26
-> Status: ✅ Active
+> Status: ✅ Active (amended 2026-12-10)
+
+> **Amendment 2026-12-10:** a loan whose balance a sync writes (a bank connector, the Finary API
+> sync) is valued at that synced balance, not at `computeRemainingBalance`: a constant annuity
+> cannot follow a deferred PTZ, stepped rates or early repayments, and the bank can. Only typed
+> loans with dates still take their live balance and daily snapshots from the schedule; the
+> schedule itself is still computed on the fly for every loan. See `loans::outstanding` and
+> [`docs/features/loans.md`](../features/loans.md).
 
 ## Context
 

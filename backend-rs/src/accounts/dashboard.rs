@@ -259,13 +259,12 @@ pub async fn get_dashboard(
                 monthly = Some(access::weigh(monthly_eur, share));
             }
             if debt.borrowed_amount > Decimal::ZERO {
-                let remaining_native =
-                    if a.account_type == AccountType::Loan && loans::has_schedule(debt) {
-                        loans::compute_remaining_balance(debt, today)
-                    } else {
-                        a.current_balance
-                    }
-                    .abs();
+                let remaining_native = if a.account_type == AccountType::Loan {
+                    loans::outstanding(a, Some(debt), today)
+                } else {
+                    a.current_balance
+                }
+                .abs();
                 let repaid = sub(debt.borrowed_amount, remaining_native);
                 let paid = divide(
                     repaid,

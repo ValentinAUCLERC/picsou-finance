@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::ledger::access;
 use crate::ledger::decimal::{HALF_UP, decimal64, divide, divide64, multiply64, pow64, set_scale};
-use crate::ledger::model::Debt;
+use crate::ledger::model::{Account, Debt};
 
 const TWELVE: Decimal = Decimal::from_parts(12, 0, 0, false, 0);
 
@@ -382,6 +382,20 @@ pub fn resolve_monthly_payment(debt: &Debt) -> Option<Decimal> {
 /// Capital still owed on that date, positive; the caller negates it for net worth.
 pub fn compute_remaining_balance(debt: &Debt, today: NaiveDate) -> Decimal {
     try_compute(debt, today).map_or(debt.borrowed_amount, |out| out.summary.remaining_balance)
+}
+
+/// What a loan account still owes on that date, in its own currency. A loan whose balance a sync
+/// writes answers that balance: the bank's figure follows deferrals, rate steps and early
+/// repayments, which a single constant annuity cannot (a French PTZ deferred for years, a stepped
+/// home loan). A typed loan with dates answers its schedule, since the balance its member typed
+/// goes stale; one without dates, or without a debt, answers that stored balance.
+pub fn outstanding(account: &Account, debt: Option<&Debt>, today: NaiveDate) -> Decimal {
+    match debt {
+        Some(debt) if !account.balance_from_sync() && has_schedule(debt) => {
+            compute_remaining_balance(debt, today)
+        }
+        _ => account.current_balance,
+    }
 }
 
 /// Whether the debt has a start and a later end date within the schedule cap. Without them the

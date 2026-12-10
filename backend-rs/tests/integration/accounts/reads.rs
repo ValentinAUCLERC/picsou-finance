@@ -135,6 +135,90 @@ async fn a_co_owned_loan_weighs_its_payment_but_reports_its_own_progress() {
     assert_eq!(num(&body["totalNetWorth"]), "-75000.00000000");
 }
 
+/// A house and a dated interest-free loan on it: TestApp's clock is 2026-01-15, so 12 of 120
+/// installments are paid and the schedule leaves 108,000. The stored 115,000 is what a bank would
+/// report after a deferral the constant schedule cannot know. `origin` sets how the loan is kept.
+async fn dated_loan_on_a_house(origin: &str) -> (TestApp, i64) {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let house = account(&app, me, "Maison", "REAL_ESTATE", "300000").await;
+    let loan = account(&app, me, "Prêt", "LOAN", "115000").await;
+    exec(
+        &app,
+        &format!(
+            "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, valuation_mode) \
+             VALUES ({house}, {me}, 250000, 'MANUAL'); \
+             INSERT INTO debt (account_id, member_id, linked_account_id, borrowed_amount, interest_rate, \
+             monthly_payment, start_date, end_date) \
+             VALUES ({loan}, {me}, {house}, 120000, 0, 1000, '2025-01-15', '2035-01-15'); \
+             UPDATE account SET {origin} WHERE id = {loan}"
+        ),
+    )
+    .await;
+    (app, loan)
+}
+
+/// What the dashboard and the real-estate summary say the loan still owes, and how far it is paid.
+async fn owed_on_loan(app: &TestApp, loan: i64) -> (String, String, String) {
+    let admin = app.login_admin().await;
+    let dashboard = admin.get("/api/dashboard").send().await.json();
+    let entry = by_account(&dashboard["liabilities"], loan);
+    let summary = admin.get("/api/real-estate/summary").send().await.json();
+    (
+        num(&entry["balanceEur"]),
+        num(&entry["percentPaid"]),
+        num(&summary["outstandingDebt"]),
+    )
+}
+
+#[tokio::test]
+async fn a_typed_loan_with_dates_owes_its_schedule() {
+    let (app, loan) = dated_loan_on_a_house("is_manual = true").await;
+    assert_eq!(
+        owed_on_loan(&app, loan).await,
+        ("108000.00".into(), "10.0".into(), "108000.00".into())
+    );
+}
+
+#[tokio::test]
+async fn a_bank_synced_loan_owes_the_balance_its_bank_reports() {
+    let (app, loan) =
+        dated_loan_on_a_house("is_manual = false, provider = 'Caisse d''Epargne'").await;
+    assert_eq!(
+        owed_on_loan(&app, loan).await,
+        (
+            "115000.00000000".into(),
+            "4.1667".into(),
+            "115000.00".into()
+        ),
+        "5,000 of 120,000 repaid"
+    );
+}
+
+#[tokio::test]
+async fn a_loan_the_finary_api_sync_owns_owes_its_synced_balance_though_manual() {
+    let (app, loan) =
+        dated_loan_on_a_house("is_manual = true, external_account_id = 'finary_loans_42'").await;
+    assert_eq!(
+        owed_on_loan(&app, loan).await,
+        (
+            "115000.00000000".into(),
+            "4.1667".into(),
+            "115000.00".into()
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_loan_from_the_finary_xlsx_import_still_owes_its_schedule() {
+    let (app, loan) =
+        dated_loan_on_a_house("is_manual = true, external_account_id = 'finary_Credits_42'").await;
+    assert_eq!(
+        owed_on_loan(&app, loan).await,
+        ("108000.00".into(), "10.0".into(), "108000.00".into())
+    );
+}
+
 #[tokio::test]
 async fn history_forward_fills_and_negates_loans_with_zero_invested() {
     let app = TestApp::with_admin().await;
