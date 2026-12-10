@@ -87,11 +87,7 @@ async fn loans_for(
         if share <= Decimal::ZERO {
             continue;
         }
-        let remaining = if loans::has_schedule(debt) {
-            loans::compute_remaining_balance(debt, today)
-        } else {
-            loan.current_balance
-        };
+        let remaining = loans::outstanding(loan, Some(debt), today);
         let remaining_eur = prices
             .to_eur(Some(remaining), &loan.currency, None, today)
             .await;

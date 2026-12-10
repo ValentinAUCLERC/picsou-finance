@@ -275,6 +275,9 @@ string_enum!(ValuationConfidence {
 pub const CORUM_LIFE_EXTERNAL_ID_PREFIX: &str = "corum_life_";
 /// The externalAccountId prefix the Yomoni assurance-vie sync writes.
 pub const YOMONI_LIFE_EXTERNAL_ID_PREFIX: &str = "yomoni_life_";
+/// The externalAccountId prefixes the Finary API sync writes on the loans it maps
+/// (`matcher::external_id`: the /loans endpoint and the `credits` category).
+pub const FINARY_SYNCED_LOAN_EXTERNAL_ID_PREFIXES: [&str; 2] = ["finary_loans_", "finary_credits_"];
 
 /// An account row (soft-deleted rows are never loaded, as Account's @SQLRestriction).
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]
@@ -336,6 +339,18 @@ impl Account {
                 .external_account_id
                 .as_deref()
                 .is_some_and(|id| id.starts_with(CORUM_LIFE_EXTERNAL_ID_PREFIX))
+    }
+
+    /// Whether a sync rewrites this account's balance: every non-manual account, and a manual
+    /// one the Finary API sync owns, which keeps it manual yet rewrites its balance on every run.
+    /// The Finary XLSX import (`finary_Credits_…`) is a one-shot figure and does not count.
+    pub fn balance_from_sync(&self) -> bool {
+        !self.is_manual
+            || self.external_account_id.as_deref().is_some_and(|id| {
+                FINARY_SYNCED_LOAN_EXTERNAL_ID_PREFIXES
+                    .iter()
+                    .any(|prefix| id.starts_with(prefix))
+            })
     }
 
     /// Whether a synced account can be switched to a hand-kept manual ledger (#560).

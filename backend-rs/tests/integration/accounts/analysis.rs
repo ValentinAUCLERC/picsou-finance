@@ -217,6 +217,29 @@ async fn property_enters_net_of_its_mortgage_and_reports_the_loan_to_value() {
 }
 
 #[tokio::test]
+async fn a_synced_mortgage_enters_the_property_at_its_bank_balance_not_its_schedule() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let flat = simple(&app, alice, "REAL_ESTATE", "200000").await;
+    let loan = simple(&app, alice, "LOAN", "150000").await;
+    // On TestApp's 2026-01-15, 12 of 120 interest-free installments leave 162,000 on the
+    // schedule; the bank reports 150,000.
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO debt (id, member_id, account_id, linked_account_id, borrowed_amount, interest_rate, \
+             monthly_payment, start_date, end_date) \
+             VALUES (1, {alice}, {loan}, {flat}, 180000, 0, 1500, '2025-01-15', '2035-01-15'); \
+             UPDATE account SET is_manual = false, provider = 'Caisse d''Epargne' WHERE id = {loan}"
+        ),
+    )
+    .await;
+    let pyramid = get_json(&client, "/api/analysis/pyramid").await;
+    assert_eq!(num(&pyramid["totalAssetsEur"]), "50000.00");
+    assert_eq!(num(&pyramid["score"]["loanToValue"]), "75.00");
+}
+
+#[tokio::test]
 async fn a_shared_account_is_weighed_exactly_once() {
     let app = TestApp::with_admin().await;
     let (alice, client) = signed_in(&app, "alice").await;

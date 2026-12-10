@@ -103,9 +103,8 @@ impl ValuationBatch {
     }
 }
 
-/// Values a `Loan` account in its native currency first, then converts once to EUR.
-/// A `Debt` without dates has no schedule, and its remaining balance is the whole borrowed
-/// amount; the balance the user typed is the better figure.
+/// Values a `Loan` account in its native currency first, then converts once to EUR; what it still
+/// owes comes from [`loans::outstanding`].
 async fn loan_valuation(
     prices: &dyn PriceRead,
     account: &Account,
@@ -114,20 +113,17 @@ async fn loan_valuation(
 ) -> Valuation {
     let currency = account.currency.as_str();
     let ticker = account.ticker.as_deref();
-    let scheduled = debt
-        .filter(|d| loans::has_schedule(d))
-        .map(|d| loans::compute_remaining_balance(d, today));
     let invested = prices
         .to_eur(Some(account.current_balance), currency, ticker, today)
         .await;
-    let outstanding = match scheduled {
-        Some(remaining) => {
-            prices
-                .to_eur(Some(remaining), currency, ticker, today)
-                .await
-        }
-        None => invested,
-    };
+    let outstanding = prices
+        .to_eur(
+            Some(loans::outstanding(account, debt, today)),
+            currency,
+            ticker,
+            today,
+        )
+        .await;
     Valuation::plain(outstanding, invested)
 }
 

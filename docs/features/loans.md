@@ -1,6 +1,6 @@
 # Feature: Loan accounts (LOAN type)
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-10
 
 ## Sign convention
 
@@ -8,8 +8,8 @@
 and negated only at aggregation time:
 
 - `AccountService.liveBalanceEur(account)` returns the remaining capital as a **positive**
-  value for LOAN accounts (`LoanAmortizationService.computeRemainingBalance` returns positive;
-  the fallback to the stored balance is positive too).
+  value for LOAN accounts (`loans::outstanding`: the schedule for a typed loan, the synced
+  balance for a synced one; both positive).
 - `AccountService.signedLiveBalanceEur(account)` is the single helper for net-worth-style
   summations: it negates LOAN balances and passes every other type through. Any new code that
   sums balances across account types MUST use it — reviewers should reject new unsigned
@@ -44,9 +44,10 @@ are involved:
 2. `GET /api/accounts/{id}/loan-summary` (new) — returns the full computed schedule + summary
 
 The daily snapshot job (`SchedulerService.dailySnapshots`) calls
-`AccountService.liveBalanceEur(account)`, which for LOAN accounts is now branched to compute the
+`AccountService.liveBalanceEur(account)`, which for a typed LOAN account with dates computes the
 remaining capital from the formula. As a result, the historical balance chart shows the natural
-"décote" — the balance steps down each month as installments are paid.
+"décote" — the balance steps down each month as installments are paid. A loan whose balance a
+sync writes keeps that balance instead (see "A synced loan owes the balance its bank sent" below).
 
 ### Key files
 
@@ -122,7 +123,8 @@ BalanceSnapshot persisted  →  historical balance chart steps down monthly
   money amounts and intact progress metadata. Changing the split via `useUpdateOwnership`
   invalidates `['loan-summary', id]` so the loan detail cards refresh immediately.
 - **A computed monthly payment includes the insurance.** `monthlyPayment` is the whole installment; the schedule subtracts `insuranceMonthly` from it before amortising. A user-entered payment already includes the insurance, a computed annuity does not, so `LoanAmortizationService` adds it when it computes the payment itself. Before that, every installment under-amortised the capital by the insurance and the last installment absorbed the shortfall. `resolveMonthlyPayment` follows the same rule, so the dashboard's liabilities card and the XLSX export's monthly total show the same installment as the loan page.
-- **A `Debt` without a start and an end date has no schedule.** `computeRemainingBalance` then answers the borrowed amount, not what is owed, so `AccountService.valuation` and `RealEstateSummaryService` check `LoanAmortizationService.hasSchedule` first and fall back to the balance stored on the loan account.
+- **A `Debt` without a start and an end date has no schedule.** `computeRemainingBalance` then answers the borrowed amount, not what is owed, so callers fall back to the balance stored on the loan account.
+- **A synced loan owes the balance its bank sent; a typed loan with dates owes its schedule.** `loans::outstanding` is the one rule the valuation (net worth, daily snapshots), the dashboard liabilities card and its `percentPaid`, the real-estate summary and the property analysis share. A bank's outstanding follows deferrals, stepped rates and early repayments that one constant annuity cannot: a French PTZ deferred for five years, a stepped home loan, a renegotiated rate. Computing it from the schedule put such loans thousands of euros off the bank, and their history zig-zagged between the figure each sync wrote and the one the daily job computed. "Synced" is `Account::balance_from_sync`: every non-manual account, plus the loans the Finary API sync owns (`finary_loans_…`, `finary_credits_…`), which it keeps manual but rewrites on every run; a Finary XLSX import is a one-shot figure and keeps its schedule. A synced loan moves only when it syncs: if its bank session lapses, its balance stays put until the next sync, or until its member records a balance. The loan page and the XLSX export still show the theoretical schedule built from the `Debt` fields; for a synced loan it is a projection, not the amount owed.
 - **Multi-currency loans compute in native currency and convert once to EUR.** `Debt` fields (`borrowedAmount`, `monthlyPayment`, `insuranceMonthly`, `fileFees`) and `account.current_balance` are stored in the loan account's currency (e.g., `USD`, `CHF`, `GBP`). `valuation::valuation` and `valuation::valuation_from_batch` compute any scheduled remaining capital in native currency first, then convert both `live_eur` and `invested_eur` via `PriceRead::to_eur` (so initial and daily balance snapshots persist EUR values). `PriceNeeds::account` / `PriceNeeds::of` include the loan account's currency so FX rates are prefetched before opening write transactions. On the dashboard, `monthlyPayment` and `totalMonthlyPayment` are converted to EUR before share weighting, while `percentPaid` is computed directly in native currency (`(borrowedAmount - remainingNative) / borrowedAmount`) so FX rates cannot skew repayment progress.
 - **Installment *i* falls *i* months after `startDate`, each clamped to its own month.** The due
   day is `startDate`'s, except when `startDate` is the last day of its month and `endDate` falls on

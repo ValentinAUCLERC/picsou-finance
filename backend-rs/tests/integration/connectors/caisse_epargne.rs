@@ -1094,6 +1094,14 @@ async fn a_loan_gets_its_debt_and_its_disbursement_and_installments_are_tagged()
         None,
         "before the first due date"
     );
+    // Three installments are paid on TestApp's 2026-01-15, so the schedule owes less than the
+    // 9,400 the bank reports; the bank's figure is the one the dashboard counts.
+    let dashboard = client.get("/api/dashboard").send().await.json();
+    assert_eq!(
+        dashboard["totalLiabilities"].to_string(),
+        "9400.00000000",
+        "the bank's outstanding, not the schedule's"
+    );
 }
 
 #[tokio::test]
